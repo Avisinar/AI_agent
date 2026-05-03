@@ -18,35 +18,50 @@ def main():
     parser.add_argument("--verbose", action="store_true", help="Enable verbose output")
     args = parser.parse_args()
     
-    messages = [types.Content(role="user", parts=[types.Part(text=args.user_prompt)])]    
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=messages,
-        config=types.GenerateContentConfig(
-            tools=[available_functions], 
-            system_instruction=system_prompt
-        ),
-    )
-    if response.usage_metadata is None:
-        raise RuntimeError("failed API request")
+    messages = [types.Content(role="user", parts=[types.Part(text=args.user_prompt)])]
     
-    if response.function_calls:
-        function_results = []
-        for function_call in response.function_calls:
-            function_call_result = call_function(function_call, verbose=args.verbose)
-            if not function_call_result.parts:
-                raise RuntimeError("No parts in function call result")
-            function_response = function_call_result.parts[0].function_response
-            if function_response is None:
-                raise RuntimeError("function_response is None")
-            response_data = function_response.response
-            if response_data is None:
-                raise RuntimeError("response is None")
-            function_results.append(function_call_result.parts[0])
-            if args.verbose:
-                print(f"-> {function_response.response}")
+    reached_max_iterations = False
+    for _ in range(20):
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=messages,
+            config=types.GenerateContentConfig(
+                tools=[available_functions], 
+                system_instruction=system_prompt
+            ),
+        )
+        if response.usage_metadata is None:
+            raise RuntimeError("failed API request")
+        
+        for candidate in response.candidates:
+            messages.append(candidate.content)
+        
+        if response.function_calls:
+            function_results = []
+            for function_call in response.function_calls:
+                function_call_result = call_function(function_call, verbose=args.verbose)
+                if not function_call_result.parts:
+                    raise RuntimeError("No parts in function call result")
+                function_response = function_call_result.parts[0].function_response
+                if function_response is None:
+                    raise RuntimeError("function_response is None")
+                response_data = function_response.response
+                if response_data is None:
+                    raise RuntimeError("response is None")
+                function_results.append(function_call_result.parts[0])
+                if args.verbose:
+                    print(f"-> {function_response.response}")
+            
+            messages.append(types.Content(role="user", parts=function_results))
+        else:
+            print(f"Final response:\n{response.text}")
+            break
     else:
-        print(f"Response:\n{response.text}")
+        reached_max_iterations = True
+    
+    if reached_max_iterations:
+        print("Warning: Reached maximum number of iterations (20) without a final response.")
+        raise SystemExit(1)
         
 if __name__ == "__main__":
     main()
